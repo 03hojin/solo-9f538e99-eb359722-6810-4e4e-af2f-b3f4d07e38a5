@@ -45,6 +45,13 @@ docker compose ps
    全新独立 Redis 校验恰好 `1..N` 且比对回执 → 原子切换 `current`。
 4. **④ 独立恢复**：选择恢复点 →“启动独立 Redis 恢复”，表格直接展示恢复出的记录；
    也可在“恢复点清单”每行点“校验”（一次性独立实例完整校验）或“恢复”。
+   启动准备时，同一卷上的基础 `*.base.rdb` 会以**硬链接复用**（不完整复制一份大 RDB、
+   不额外占工作盘），清单与增量 `*.incr.aof` 始终私有复制；状态卡显示
+   **本次准备实际复制的数据文件字节数**与每个文件的「硬链接共享 / 复制」动作。
+   恢复实例保留 6390 读写入口，演练写入与 `BGREWRITEAOF` 的 AOF 变更只留在
+   `backups/runtime/recovery/` 工作区，归档清单和数据文件保持原字节；停止后再次用
+   同一点启动仍从原截点读回。卷不支持硬链接（跨设备/文件系统/权限）时自动回退完整
+   复制；准备或启动失败会清理本轮工作区并在页面/接口说明原因，可直接重试。
 5. **故障注入演练**（页面底部卡片，`ENABLE_FAULT_INJECT=1` 时可用）：
    - “演练：碰撞后重试成功”：注入 2 次捕获失败（共 3 次尝试），封存最终成功并更新 current；
    - “演练：重试耗尽·保留旧点”：注入 10 次失败，3 次尝试全部失败，current 仍指向上一恢复点。
@@ -68,10 +75,22 @@ docker compose ps
 │   │   ├── appendonly.aof.manifest ...
 │   └── logs/                               # seal.log 事件、各独立实例 redis 日志
 ├── work/                                    # 一次性校验/暂存目录（结束自动清理）
-└── runtime/recovery/                        # 受管恢复实例的工作目录与日志
+└── runtime/
+    ├── recovery-redis.log                   # 受管恢复实例 redis 日志（失败原因含其尾部）
+    └── recovery/                            # 受管恢复实例本轮工作目录（Redis --dir）
+        └── appendonlydir/
+            ├── appendonly.aof.manifest      #   清单的私有副本（重写换代只影响工作区）
+            ├── appendonly.aof.<n>.base.rdb  #   基础 RDB：同卷时为归档文件的硬链接（共享 inode/数据块，0 额外复制）；不支持时为完整副本
+            └── appendonly.aof.<n>.incr.aof #   增量 AOF：始终私有复制（演练追加/重写不污染归档）
 ./data/
 └── ledger.sqlite3                           # Flask 写入回执台账（序号→最终载荷/等候时间）
 ```
+
+> 恢复准备的字节统计（`copied_data_bytes` 实际复制、`shared_data_bytes` 硬链接共享、
+> 逐文件 `action=linked/copied`、`mode=hardlink-share/mixed/full-copy`）由
+> `POST /api/recovery/start` 与 `GET /api/recovery/status` 的 `recovery.prepare` 返回，
+> 页面状态卡与启动 toast 直接展示。开关 `RECOVERY_SHARE_BASE_RDB=0` 可强制始终完整复制
+> （Compose 已显式置 `1`；硬链接失败本就会自动回退复制）。
 
 为什么封存流程里有“隔离实例截点对齐 + 再重写”一步：封存期间线上仍在写入，
 直接复制的 AOF 可能包含截点 N 之后的记录。封存先把原始捕获在**一次性独立 Redis**
@@ -97,24 +116,61 @@ docker compose ps
 | GET | `/api/seals` / `/api/seals/<id>` | 任务列表 / 任务事件流 |
 | GET | `/api/backups` / `/api/backups/<id>` | 恢复点列表 / 详情（含 backup.json） |
 | POST | `/api/backups/<id>/verify` | 用该点 `aof/` 启动一次性独立 Redis 完整校验 |
-| POST | `/api/recovery/start` | `{"backup_id": "..."}` 启动受管恢复实例（默认 current，端口 6390） |
-| POST | `/api/recovery/stop` | 停止恢复实例 |
-| GET | `/api/recovery/status` / `/api/recovery/records` | 恢复实例状态 / 读回记录 |
+| POST | `/api/recovery/start` | `{"backup_id": "..."}` 启动受管恢复实例（默认 current，端口 6390）；返回 `recovery.prepare` 本次准备字节统计与逐文件共享/复制动作；失败返回 409 且本轮工作区已清理 |
+| POST | `/api/recovery/stop` | 停止恢复实例（工作区 AOF 变更保留在磁盘，下次启动同点重新从归档准备） |
+| GET | `/api/recovery/status` / `/api/recovery/records` | 恢复实例状态（含 `prepare` 字节账） / 读回记录 |
 | GET/POST | `/api/admin/fault` | 故障注入控制（`{"capture_fail_times": n}` / `{"reset": true}`），`ENABLE_FAULT_INJECT=0` 关闭 |
 
 ## 端到端自测
 
-`scripts/selftest.py` 只用 Python 标准库，驱动上述 API 完成 35 项断言：
+`scripts/selftest.py` 只用 Python 标准库，驱动上述 API 完成 37 项断言：
 追加序号/回执、重写+封存并发、封存期间写入、截点精确性、AOF 清单与数据文件构成、
-独立校验、受管恢复读回、碰撞重试成功、重试耗尽保留旧点、旧点仍可恢复。
+独立校验、受管恢复读回、恢复准备字节统计契约、碰撞重试成功、重试耗尽保留旧点、旧点仍可恢复。
 
 ```bash
 # 对已启动的 Compose 栈（或本地原生栈）运行：
 BASE_URL=http://localhost:8000 python3 scripts/selftest.py
+# 确定性覆盖“封存期间并发写入被截点对齐剔除”分支时，启动 web 前设：
+#   SEAL_CAPTURE_DELAY_MS=1500（见 docs/evidence/selftest-run-5-after-share.log）
 ```
 
-本仓库 `docs/evidence/` 保留了本次开发环境的真实自测日志与产物核对记录
-（见 `REPORT.md`）。
+`scripts/recovery_share_selftest.py` 是本轮「恢复准备同卷复用基础 RDB」的专项自测
+（32 项断言，同样只用标准库；内含极简 RESP 客户端直连 6390）：
+
+- 追加 48 条大消息封存出基础 RDB 明显大于增量的恢复点；
+- 用占位 socket 占住 6390 制造启动失败，断言 409/原因明确/工作区已清理，释放后重试成功
+  （端口注入需与 Web 同网络命名空间：本地原生栈或 `docker compose exec` 内运行；
+  在宿主对 Compose 栈运行时宿主 6390 被 docker-proxy 占用，该阶段自动 SKIP）；
+- 校验 `prepare` 字节账自洽、同卷基础 RDB 与归档**同一 inode（硬链接、nlink≥2）**、
+  增量 AOF/清单为私有副本，且 `copied_data_bytes < total_data_bytes`（同卷少复制）；
+- 直连 6390 写入演练记录并 `BGREWRITEAOF`，核对工作区清单换代、新 incr 非空，
+  而归档 `aof/` 全部文件 sha256/字节前后一致；
+- 停止后同一点再次启动，读回恰好 `1..N`、演练数据消失、归档仍不变；
+- 用真实 `redis-server` 构造「base.rdb + **非空 incr.aof**」夹具恢复点，验证可启动且
+  增量内容正确重放（自动探测 `REDIS_SERVER_BIN`/PATH，找不到则 SKIP 该阶段）；
+- 另对硬链接 `EXDEV` 失败回退与 `RECOVERY_SHARE_BASE_RDB=0` 分支做了单元级核对
+  （`docs/evidence/share-fallback-unit.log`）。
+
+```bash
+# 宿主对 Compose 栈运行（脚本经 ./backups 绑定挂载核对 inode/sha）：
+BASE_URL=http://localhost:8000 \
+RECOVERY_PORT=6390 \
+  python3 scripts/recovery_share_selftest.py
+# 宿主没有 redis-server 时，非空 incr 夹具阶段会自动 SKIP；
+# 若要在 web 容器内跑完整 32 项（web 镜像基于 redis:7，自带 redis-server；
+# 注意构建上下文是 ./web，scripts/ 不在镜像内，需先 cp 进去）：
+docker compose cp scripts/recovery_share_selftest.py web:/tmp/recovery_share_selftest.py
+docker compose exec -e BACKUP_DIR=/backups web \
+  python3 /tmp/recovery_share_selftest.py
+# 本地原生栈额外指定解压的 Redis 二进制：
+REDIS_SERVER_BIN=/path/to/redis-server \
+REDIS_LD_LIBRARY_PATH=/path/to/lib \
+BACKUP_DIR=$PWD/backups \
+  python3 scripts/recovery_share_selftest.py
+```
+
+本仓库 `docs/evidence/` 保留了本轮与上一轮开发环境的真实自测日志、硬链接取证与
+产物核对记录（见 `REPORT.md`）。
 
 ## 本地原生 Redis 自测（无 Docker 时）
 
@@ -156,16 +212,17 @@ web/
 │   ├── services.py         # 进程级单例（台账/封存管理器）
 │   ├── ledger.py           # SQLite 回执台账
 │   ├── redis_ops.py        # 原子追加 Lua、状态/重写、记录读取
-│   ├── aof.py              # MP-AOF 清单解析/复制/校验/sha256
+│   ├── aof.py              # MP-AOF 清单解析/复制/校验/sha256；prepare_recovery_workspace 同卷硬链接复用基础 RDB + 复制字节统计
 │   ├── redis_instance.py   # 子进程方式启动独立 redis-server
 │   ├── seal.py             # 封存编排、重试、校验、原子提升、恢复点列举
-│   ├── recovery.py         # 受管恢复实例
+│   ├── recovery.py         # 受管恢复实例：共享式准备、字节账、失败清理、6390 常驻
 │   └── faults.py           # 故障注入控制器
 ├── templates/index.html    # 中文控制台单页
 └── static/style.css, app.js
 redis/redis.conf            # Redis 7 MP-AOF 配置（关自动重写/关 RDB）
 docker-compose.yml          # redis + web 两服务、共享数据卷只读挂载 AOF
-scripts/selftest.py         # 35 项端到端断言
-docs/evidence/              # 本轮真实自测日志与产物证据
+scripts/selftest.py                 # 37 项端到端断言（原 35 项 + 恢复准备字节契约 2 项）
+scripts/recovery_share_selftest.py  # 本轮专项：同卷少复制/非空 incr/演练重写后再次恢复/失败清理（32 项）
+docs/evidence/              # 本轮与上一轮真实自测日志、硬链接取证、产物证据
 REPORT.md                   # 已实现功能 / 实测结果 / 待补项
 ```

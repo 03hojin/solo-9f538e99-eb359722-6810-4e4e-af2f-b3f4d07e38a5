@@ -1,0 +1,83 @@
+### recovery base-RDB hardlink sharing inspection (final delivered script run)
+date: 2026-12-07T06:24:48Z
+host: Linux 7.0.0-44-generic x86_64
+run: scripts/recovery_share_selftest.py (32/32) point=20261207-142355-e2fc0c cutoff=48
+
+== df -T (backup volume) ==
+Filesystem                        Type 1K-blocks      Used Available Use% Mounted on
+/dev/mapper/ubuntu--vg-ubuntu--lv ext4 487983192 341458196 121663300  74% /workspace
+
+== st_dev of artifact dir vs recovery workspace (same device => same volume) ==
+dev=64512 ino=20598680 mode=41ed nlink=2 size=4096 path=/workspace/backups/20261207-142355-e2fc0c/aof
+dev=64512 ino=20598667 mode=41ed nlink=2 size=4096 path=/workspace/backups/runtime/recovery/appendonlydir
+
+== archive aof/ (recovery point 20261207-142355-e2fc0c) ==
+ino=20598725 nlink=1 size=0 name=appendonly.aof.2.incr.aof
+ino=20598681 nlink=2 size=77215 name=appendonly.aof.2.base.rdb
+ino=20598726 nlink=1 size=88 name=appendonly.aof.manifest
+
+== recovery workspace runtime/recovery/appendonlydir ==
+ino=20598678 nlink=1 size=0 name=appendonly.aof.2.incr.aof
+ino=20598681 nlink=2 size=77215 name=appendonly.aof.2.base.rdb
+ino=20598721 nlink=1 size=88 name=appendonly.aof.manifest
+
+== sha256 archive vs workspace (linked base identical inode/content) ==
+--- archive ---
+2edab79fd43f3e3702249e480adfc9f76ec1f02ee3784b086ba2469b255f0786  appendonly.aof.2.base.rdb
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  appendonly.aof.2.incr.aof
+88b2ada3303b36cbd7c98f2635e6626986e0273b334f26a86bf7531207811d63  appendonly.aof.manifest
+--- workspace ---
+2edab79fd43f3e3702249e480adfc9f76ec1f02ee3784b086ba2469b255f0786  appendonly.aof.2.base.rdb
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  appendonly.aof.2.incr.aof
+88b2ada3303b36cbd7c98f2635e6626986e0273b334f26a86bf7531207811d63  appendonly.aof.manifest
+
+== hardlink proof: base rdb inode equality ==
+archive base inode=20598681 nlink=2 size=77215
+workspace base inode=20598681 nlink=2
+same_inode=YES_HARDLINK
+
+== disk usage (du counts the shared inode once across both trees) ==
+81399	/workspace/backups/20261207-142355-e2fc0c/aof
+8280	/workspace/backups/runtime/recovery
+84K	/workspace/backups/20261207-142355-e2fc0c/aof
+12K	/workspace/backups/runtime/recovery
+
+== GET /api/recovery/status (prepare byte accounting) ==
+{
+  "running": true,
+  "backup_id": "20261207-142355-e2fc0c",
+  "port": 6390,
+  "cutoff_seq": 48,
+  "record_count": 48,
+  "prepare": {
+    "copied_count": 1,
+    "copied_data_bytes": 0,
+    "files": [
+      {
+        "action": "linked",
+        "bytes_copied": 0,
+        "name": "appendonly.aof.2.base.rdb",
+        "seq": 2,
+        "size": 77215,
+        "type": "b"
+      },
+      {
+        "action": "copied",
+        "bytes_copied": 0,
+        "name": "appendonly.aof.2.incr.aof",
+        "seq": 2,
+        "size": 0,
+        "type": "i"
+      }
+    ],
+    "linked_count": 1,
+    "manifest": "appendonly.aof.manifest",
+    "manifest_bytes": 88,
+    "mode": "mixed",
+    "same_volume": true,
+    "share_enabled": true,
+    "shared_data_bytes": 77215,
+    "total_data_bytes": 77215,
+    "workspace": "/workspace/backups/runtime/recovery"
+  }
+}

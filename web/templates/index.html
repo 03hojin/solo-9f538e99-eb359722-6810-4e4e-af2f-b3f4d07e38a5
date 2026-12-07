@@ -140,6 +140,12 @@
       </div>
     </div>
     <div id="recoveryStatus" class="recovery-status muted">恢复实例未运行。恢复实例监听容器内 0.0.0.0:6390（Compose 已发布到宿主 6390）。</div>
+    <div class="hint recovery-hint">
+      启动准备时优先在<b>同一卷</b>用硬链接复用恢复点的基础 <code>*.base.rdb</code>（共享文件数据、不额外复制一份大 RDB）；
+      清单与增量 <code>*.incr.aof</code> 始终私有复制。下方状态会显示<b>本次准备实际复制的数据文件字节数</b>与每个文件的「硬链接共享 / 复制」动作。
+      演练写入与 <code>BGREWRITEAOF</code> 的 AOF 变更只留在 <code>backups/runtime/recovery/</code> 工作区，归档清单与数据文件保持原字节；
+      停止后再次启动同一点仍从原截点读回。卷不支持共享时自动完整复制；准备或启动失败会清理本轮工作区并提示原因，可重试。
+    </div>
     <div class="table-wrap">
       <table class="data-table" id="recoveryTable">
         <thead>

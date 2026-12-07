@@ -51,6 +51,9 @@ services:
       # 用于启动独立的校验/恢复 Redis 实例。
       REDIS_SERVER_BIN: redis-server
       RECOVERY_PORT: "6390"
+      # 恢复准备时同卷硬链接复用恢复点基础 RDB（少复制一份大 RDB）；
+      # 硬链接失败/跨卷会自动回退完整复制。置 0 可强制始终完整复制。
+      RECOVERY_SHARE_BASE_RDB: "1"
       SEAL_MAX_ATTEMPTS: "3"
       REWRITE_WAIT_TIMEOUT: "180"
       INSTANCE_START_TIMEOUT: "25"

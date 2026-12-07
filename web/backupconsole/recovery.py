@@ -1,10 +1,21 @@
 """“用备份启动独立 Redis 恢复”的受管实例。
 
-页面点击恢复后，把选定恢复点的 aof/ 成品复制到 runtime/recovery/appendonlydir，
+页面点击恢复后，把选定恢复点的 ``aof/`` 成品准备到本轮工作目录
+``backups/runtime/recovery/``（Redis 的 --dir，其中是 appendonlydir），
 启动一个常驻独立 redis-server（固定端口 RECOVERY_PORT，Compose 发布 6390），
-页面直接从该实例读回记录展示；也可用 redis-cli 连 localhost:6390 核对。
+页面直接从该实例读回记录展示；也可用 redis-cli 连 localhost:6390 读写核对。
+
+准备策略（见 :func:`backupconsole.aof.prepare_recovery_workspace`）：
+- 同一卷上的基础 RDB（*.base.rdb，归档后不可变）优先**硬链接复用**，
+  不再为每次恢复完整复制一份大 RDB；硬链接不可用/跨卷时自动完整复制。
+- 清单与增量 AOF 始终私有复制：演练写入会追加 incr、BGREWRITEAOF 会
+  换代清单，这些变更只留在本轮工作区，归档清单与数据文件保持原字节。
+- 准备或启动失败时停止半成品进程并删除本轮工作区，错误原因经 API 返回，
+  页面提示后可直接重试。
+- 停止后再次用同一点启动会重新从归档成品准备，仍读回原截点。
 """
 import json
+import shutil
 import threading
 
 from . import aof, config, redis_ops
@@ -18,6 +29,9 @@ class RecoveryManager:
         self.inst: RedisInstance = None
         self.backup_id: str = None
         self.started_at: str = None
+        # 最近一次成功准备的字节统计（随 /api/recovery/status 展示）
+        self.prepare_info: dict = None
+        self.run_root = config.BACKUP_DIR / "runtime" / "recovery"
 
     def is_running(self) -> bool:
         return (
@@ -46,20 +60,50 @@ class RecoveryManager:
             if not (artifact / aof.MANIFEST_NAME).is_file():
                 raise RuntimeError(f"恢复点 {bid} 缺少 AOF 清单与数据文件")
 
-            run_root = config.BACKUP_DIR / "runtime" / "recovery"
-            if run_root.exists():
-                import shutil
-                shutil.rmtree(run_root, ignore_errors=True)
-            aof.copy_aof_snapshot(artifact, run_root / "appendonlydir")
+            aof_work = self.run_root / "appendonlydir"
+            inst = None
+            try:
+                # 新一轮准备：先清掉上一轮工作区（上一轮演练产生的 AOF 变更
+                # 只属于上一轮；归档点始终未被改动）。
+                if self.run_root.exists():
+                    shutil.rmtree(self.run_root, ignore_errors=True)
+                self.run_root.mkdir(parents=True, exist_ok=True)
 
-            self.inst = RedisInstance(
-                run_root,
-                port=config.RECOVERY_PORT,
-                bind="0.0.0.0",  # 容器内对 0.0.0.0 监听，配合 Compose 端口发布
-                log_path=config.BACKUP_DIR / "runtime" / "recovery-redis.log",
-            )
-            self.inst.start()
+                # 同卷硬链接复用基础 RDB；清单/增量 AOF 私有复制；
+                # 返回本次实际复制/共享的字节统计。
+                prep = aof.prepare_recovery_workspace(
+                    artifact,
+                    aof_work,
+                    share_base=config.RECOVERY_SHARE_BASE_RDB,
+                )
+
+                inst = RedisInstance(
+                    self.run_root,
+                    port=config.RECOVERY_PORT,
+                    bind="0.0.0.0",  # 容器内对 0.0.0.0 监听，配合 Compose 端口发布
+                    log_path=config.BACKUP_DIR / "runtime" / "recovery-redis.log",
+                )
+                inst.start()
+            except Exception as exc:
+                # 准备或启动失败：回收半成品进程并清理本轮工作区，保证可重试。
+                if inst is not None:
+                    try:
+                        inst.stop()
+                    except Exception:
+                        pass
+                self.inst = None
+                self.backup_id = None
+                self.started_at = None
+                self.prepare_info = None
+                shutil.rmtree(self.run_root, ignore_errors=True)
+                raise RuntimeError(
+                    f"恢复准备或启动失败（恢复点 {bid}）：{type(exc).__name__}: {exc}；"
+                    f"本轮工作区 {self.run_root} 已清理，归档恢复点文件未受影响，请排查后重试"
+                ) from exc
+
+            self.inst = inst
             self.backup_id = bid
+            self.prepare_info = prep
             from .ledger import now_iso
             self.started_at = now_iso()
             return self.status()
@@ -71,6 +115,9 @@ class RecoveryManager:
             self.inst = None
             self.backup_id = None
             self.started_at = None
+            # 注意：不删除 run_root —— 演练写入与 BGREWRITEAOF 产生的 AOF
+            # 变更按需求保留在工作区；下次启动同一恢复点时会重新从归档准备。
+            self.prepare_info = None
             return {"running": False}
 
     def status(self) -> dict:
@@ -87,6 +134,8 @@ class RecoveryManager:
             "counter_seq": redis_ops.latest_seq(self.inst.client),
             "record_count": len(redis_ops.read_sample_records(self.inst.client)),
             "cutoff_seq": (load_backup_meta(self.backup_id) or {}).get("cutoff_seq"),
+            "workspace": str(self.run_root),
+            "prepare": self.prepare_info,
         }
 
     def records(self) -> list:

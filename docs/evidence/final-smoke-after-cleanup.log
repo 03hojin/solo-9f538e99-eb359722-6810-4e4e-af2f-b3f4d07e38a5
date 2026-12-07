@@ -1,7 +1,0 @@
-appended seqs: [1, 2, 3]
-rewrite: 200 {'rewrite': {'reason': 'triggered', 'started': True}, 'time': '2026-12-06T13:09:23.111+00:00'}
-seal: 20261206-130923-97913b
-seal status: succeeded cutoff: 3 attempt: 1
-current: 20261206-130923-97913b points: ['20261206-130923-97913b']
-restored seqs: [1, 2, 3]
-FINAL_SMOKE_OK

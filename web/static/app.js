@@ -13,6 +13,7 @@ const PHASE_TEXT = {
 let sealPollTimer = null;
 let recoveryPollTimer = null;
 let rewriteStartedAt = null;
+let recoveryStartError = null;
 
 /* ---------------- 工具 ---------------- */
 
@@ -33,6 +34,19 @@ function fmtTime(iso) {
 
 function fmtMs(ms) {
   return `${Number(ms).toFixed(1)} ms`;
+}
+
+function fmtBytes(n) {
+  const bytes = Number(n) || 0;
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes / 1024;
+  let unitIdx = 0;
+  while (value >= 1024 && unitIdx < units.length - 1) {
+    value /= 1024;
+    unitIdx += 1;
+  }
+  return `${value >= 100 ? value.toFixed(0) : value.toFixed(1)} ${units[unitIdx]}`;
 }
 
 function waitClass(ms) {
@@ -547,18 +561,60 @@ $("#refreshBackupsBtn").addEventListener("click", refreshBackups);
 
 /* ---------------- 受管恢复实例 ---------------- */
 
+function renderRecoveryPrepare(p) {
+  if (!p) return "";
+  const copied = fmtBytes(p.copied_data_bytes);
+  const total = fmtBytes(p.total_data_bytes);
+  const shared = fmtBytes(p.shared_data_bytes);
+  let headline;
+  if (p.linked_count > 0 && p.shared_data_bytes > 0) {
+    headline = `📦 本次准备实际复制数据文件 <span class="bytes-big">${esc(copied)}</span>`
+      + `（清单数据合计 ${esc(total)}）；基础 RDB ${esc(shared)} 已在同一卷硬链接复用`
+      + `（${p.linked_count} 个文件共享 inode/数据块，<b>0 字节额外复制</b>）`
+      + (p.copied_count ? `；清单与增量 AOF 等 ${p.copied_count} 个文件私有复制` : "");
+  } else {
+    headline = `📦 本次准备实际复制数据文件 <span class="bytes-big">${esc(copied)}</span>`
+      + `（清单数据合计 ${esc(total)}）；当前卷不支持/未启用硬链接共享，已完整复制，恢复不受影响`;
+  }
+  const chips = (p.files || []).map((f) => {
+    const linked = f.action === "linked";
+    const title = linked
+      ? `${f.name}：同卷硬链接共享，未复制数据字节（${fmtBytes(f.size)}）`
+      : `${f.name}：私有复制 ${fmtBytes(f.bytes_copied ?? f.size)}`;
+    return `<span class="chip ${linked ? "chip-link" : "chip-copy"}" title="${esc(title)}">`
+      + `${esc(f.name)} · ${fmtBytes(f.size)} · ${linked ? "硬链接共享" : "复制"}</span>`;
+  }).join("");
+  const volume = p.same_volume
+    ? `<span class="tag tag-teal" style="margin-left:6px">同卷</span>`
+    : `<span class="tag tag-warn" style="margin-left:6px">跨卷·完整复制</span>`;
+  return `<div class="recovery-prepare"><div>${headline}${volume}</div>`
+    + `<div style="margin-top:3px">${chips}</div></div>`;
+}
+
 function renderRecoveryStatus(r) {
   const box = $("#recoveryStatus");
   if (!r || !r.running) {
+    if (recoveryStartError) {
+      box.className = "recovery-status error";
+      box.textContent = `✗ 恢复启动失败：${recoveryStartError}（本轮工作区已清理，可修正后再次点击“启动独立 Redis 恢复”重试）`;
+      return;
+    }
     box.className = "recovery-status muted";
     box.textContent = "恢复实例未运行。恢复实例监听容器内 0.0.0.0:6390（Compose 已发布到宿主 6390）。";
     return;
   }
+  recoveryStartError = null;
   box.className = "recovery-status running";
   box.innerHTML = `✓ 独立恢复 Redis 运行中：恢复点 <b class="mono">${esc(r.backup_id)}</b>
     · Redis ${esc(r.redis_version)} · 端口 ${r.port} · 截点 N=${r.cutoff_seq ?? "?"}
     · 读回 <b>${r.record_count}</b> 条记录 · 启动于 ${fmtTime(r.started_at)}
-    <br><span class="muted" style="font-size:12px">宿主直连：redis-cli -h 127.0.0.1 -p 6390（或 docker compose exec redis redis-cli -h rab-web -p 6390）</span>`;
+    <br><span class="muted" style="font-size:12px">宿主直连/写入：redis-cli -h 127.0.0.1 -p 6390（或 docker compose exec redis redis-cli -h rab-web -p 6390）；演练写入与 BGREWRITEAOF 变更只留在工作区，不改动归档</span>
+    ${renderRecoveryPrepare(r.prepare)}`;
+}
+
+function renderRecoveryError(message) {
+  recoveryStartError = message;
+  renderRecoveryStatus({ running: false });
 }
 
 async function refreshRecoveryRecords() {
@@ -583,15 +639,23 @@ async function startRecovery(backupId) {
   const btn = $("#recoveryStartBtn");
   const bid = backupId || $("#backupSelect").value;
   if (!bid) { toast("没有可恢复的恢复点", "warn"); return; }
-  setBusy(btn, true, "启动独立 Redis…");
+  recoveryStartError = null;
+  setBusy(btn, true, "准备工作区并启动独立 Redis…");
   try {
     const data = await api("/api/recovery/start", { method: "POST", body: { backup_id: bid } });
     renderRecoveryStatus(data.recovery);
-    toast(`已用 ${bid} 启动独立恢复 Redis`, "ok");
+    const p = data.recovery && data.recovery.prepare;
+    if (p && p.linked_count > 0) {
+      toast(`已用 ${bid} 启动恢复：实际复制 ${fmtBytes(p.copied_data_bytes)}，`
+        + `基础 RDB ${fmtBytes(p.shared_data_bytes)} 同卷硬链接共享`, "ok", 6000);
+    } else {
+      toast(`已用 ${bid} 启动独立恢复 Redis（完整复制 ${fmtBytes(p ? p.copied_data_bytes : 0)}）`, "ok");
+    }
     await refreshRecoveryRecords();
     if (!recoveryPollTimer) recoveryPollTimer = setInterval(refreshRecoveryRecords, 2500);
   } catch (err) {
-    toast(`恢复启动失败：${err.message}`, "error", 6000);
+    renderRecoveryError(err.message);
+    toast(`恢复启动失败：${err.message}`, "error", 7000);
   } finally {
     setBusy(btn, false);
   }
@@ -602,10 +666,11 @@ $("#recoveryStartBtn").addEventListener("click", () => startRecovery());
 $("#recoveryStopBtn").addEventListener("click", async () => {
   try {
     const data = await api("/api/recovery/stop", { method: "POST" });
+    recoveryStartError = null;
     renderRecoveryStatus(data.recovery);
-    $("#recoveryBody").innerHTML = `<tr><td colspan="3" class="muted center">恢复实例已停止。</td></tr>`;
+    $("#recoveryBody").innerHTML = `<tr><td colspan="3" class="muted center">恢复实例已停止；本轮演练 AOF 变更保留在工作区，再次启动同一点将从归档原截点读回。</td></tr>`;
     if (recoveryPollTimer) { clearInterval(recoveryPollTimer); recoveryPollTimer = null; }
-    toast("恢复实例已停止", "info");
+    toast("恢复实例已停止（工作区变更保留，归档未改动）", "info", 5000);
   } catch (err) { toast(err.message, "error"); }
 });
 

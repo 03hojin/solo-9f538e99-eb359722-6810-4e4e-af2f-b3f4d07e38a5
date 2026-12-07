@@ -11,6 +11,7 @@ Redis 7 的 AOF 目录结构：
 相撞，会在这里以 CollisionError/ManifestError 暴露，由封存流程重试。
 """
 import hashlib
+import os
 import re
 import shutil
 from dataclasses import dataclass
@@ -145,5 +146,133 @@ def copy_aof_snapshot(src_dir, dst_dir) -> dict:
     return {
         "manifest": MANIFEST_NAME,
         "manifest_sha256": sha256_file(manifest_dst),
+        "files": files_meta,
+    }
+
+
+def same_filesystem(path_a, path_b) -> bool:
+    """两个路径是否位于同一文件系统（st_dev 相同）；无法判定时返回 False。"""
+    try:
+        return Path(path_a).stat().st_dev == Path(path_b).stat().st_dev
+    except OSError:
+        return False
+
+
+def _link_or_copy_file(src: Path, dst: Path) -> tuple[str, int]:
+    """把恢复点中的一个不可变数据文件放入恢复工作区。
+
+    优先 ``os.link`` 硬链接：同一卷上两个目录项共享同一 inode/数据块，
+    不额外占用一份磁盘，也不产生数据字节复制。硬链接失败（跨设备 EXDEV、
+    文件系统不支持硬链接、权限/只读等）时回退为逐字节完整复制。
+
+    返回 ``(action, bytes_copied)``，action 为 ``"linked"`` 或 ``"copied"``；
+    硬链接时 bytes_copied=0，复制时为文件字节数。
+    """
+    try:
+        os.link(src, dst)
+        return "linked", 0
+    except OSError:
+        _digest, size = _copy_file_hashed(src, dst)
+        return "copied", size
+
+
+def prepare_recovery_workspace(src_dir, dst_dir, share_base: bool = True) -> dict:
+    """为页面“启动独立 Redis 恢复”准备本轮工作 AOF 目录。
+
+    与封存/校验用的 :func:`copy_aof_snapshot`（始终完整复制）不同，受管恢复
+    实例是常驻的、允许值班员在 6390 上做演练写入与 ``BGREWRITEAOF``，因此
+    准备时按文件的可变性区别对待：
+
+    - ``*.base.rdb``（清单 type=b）：重写产生的基础 RDB 一旦归档即不可变，
+      Redis 运行期只会在重写换代时*新建*更高 seq 的 base 并回收旧文件
+      （unlink 工作区目录项，不影响归档目录项）。同一卷且开启共享时对它
+      建硬链接复用数据，避免“启动一次恢复就完整多放一份基础 RDB”。
+    - ``appendonly.aof.manifest`` 与 ``*.incr.aof``（type=i）：恢复演练的
+      写入会追加 incr，``BGREWRITEAOF`` 会换代/重写清单；这两类必须做私有
+      字节副本，否则追加/截断会经共享 inode 写回归档，破坏“归档清单和数据
+      文件保持原字节”的不变量。
+    - 硬链接不可用（跨卷或文件系统不支持）时基础 RDB 自动回退完整复制，
+      恢复流程不受影响（“卷不支持复用时可完整复制”）。
+
+    目标目录若已存在会先清空（调用方保证是本轮一次性工作区）。返回本次
+    准备的实际复制字节统计，供页面展示“本次准备实际复制的数据文件字节数”。
+    """
+    src_dir = Path(src_dir)
+    dst_dir = Path(dst_dir)
+
+    manifest_text, entries = parse_manifest(src_dir / MANIFEST_NAME)
+
+    if dst_dir.exists():
+        shutil.rmtree(dst_dir)
+    dst_dir.mkdir(parents=True, exist_ok=True)
+
+    same_volume = same_filesystem(src_dir, dst_dir)
+    files_meta = []
+    copied_data_bytes = 0
+    shared_data_bytes = 0
+    linked_count = 0
+    copied_count = 0
+
+    for entry in entries:
+        src_file = src_dir / entry.name
+        if not src_file.is_file():
+            raise ManifestError(
+                f"恢复准备失败：清单引用的数据文件不存在: {entry.name}（{src_dir}）"
+            )
+        size = src_file.stat().st_size
+        dst_file = dst_dir / entry.name
+
+        action = "copied"
+        bytes_copied = size
+        if share_base and entry.ftype == "b" and same_volume:
+            action, bytes_copied = _link_or_copy_file(src_file, dst_file)
+        else:
+            _copy_file_hashed(src_file, dst_file)
+
+        if action == "linked":
+            linked_count += 1
+            shared_data_bytes += size
+        else:
+            copied_count += 1
+            copied_data_bytes += int(bytes_copied)
+
+        files_meta.append(
+            {
+                "name": entry.name,
+                "seq": entry.seq,
+                "type": entry.ftype,
+                "size": size,
+                "action": action,  # linked = 同卷硬链接共享；copied = 私有完整复制
+                "bytes_copied": int(bytes_copied),
+            }
+        )
+
+    # 清单始终私有复制（恢复实例重写时会换代该文件）
+    manifest_dst = dst_dir / MANIFEST_NAME
+    manifest_dst.write_text(manifest_text, encoding="utf-8")
+    manifest_bytes = manifest_dst.stat().st_size
+
+    validate_aof_dir(dst_dir)
+
+    total_data_bytes = sum(f["size"] for f in files_meta)
+    if linked_count > 0 and copied_count == 0:
+        mode = "hardlink-share"
+    elif linked_count > 0:
+        mode = "mixed"
+    else:
+        mode = "full-copy"
+
+    return {
+        "manifest": MANIFEST_NAME,
+        "share_enabled": bool(share_base),
+        "same_volume": same_volume,
+        "mode": mode,
+        "workspace": str(dst_dir.parent),
+        "total_data_bytes": total_data_bytes,
+        "copied_data_bytes": copied_data_bytes,
+        "shared_data_bytes": shared_data_bytes,
+        "manifest_bytes": manifest_bytes,
+        "linked_count": linked_count,
+        "copied_count": copied_count,
         "files": files_meta,
     }

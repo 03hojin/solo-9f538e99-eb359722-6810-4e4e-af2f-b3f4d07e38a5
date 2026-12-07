@@ -226,6 +226,13 @@ input[type="number"]:focus, .select:focus { border-color: var(--primary); box-sh
 .recovery-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .recovery-status { margin-bottom: 4px; font-size: 13px; padding: 9px 12px; background: #f7f9fc; border: 1px solid var(--line); border-radius: 9px; }
 .recovery-status.running { background: #e6f7f5; border-color: #a7e3dc; color: #0f766e; }
+.recovery-status.error { background: var(--danger-bg); border-color: #f3c2c2; color: var(--brand-dark); font-weight: 600; }
+.recovery-hint { margin: 8px 0 10px; }
+.recovery-prepare { margin-top: 7px; padding-top: 7px; border-top: 1px dashed #a7e3dc; font-size: 12.5px; line-height: 1.7; font-weight: 400; }
+.recovery-status.error .recovery-prepare, .recovery-status.muted .recovery-prepare { border-top-color: var(--line); }
+.recovery-prepare .bytes-big { font-family: var(--mono); font-weight: 800; font-size: 13.5px; color: var(--brand-dark); }
+.chip.chip-link { background: #e6f7f5; border-color: #a7e3dc; color: #0f766e; font-weight: 700; }
+.chip.chip-copy { background: #eef1f6; border-color: var(--line); color: var(--ink-soft); }
 .verify-report {
   margin: 12px 0 0; padding: 12px 14px; border-radius: 10px; font-family: var(--mono);
   font-size: 12px; line-height: 1.6; background: #101826; color: #d7e0ee;

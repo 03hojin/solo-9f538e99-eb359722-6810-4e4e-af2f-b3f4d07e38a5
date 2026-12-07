@@ -215,6 +215,19 @@ def main():
     st, rec = call("POST", "/api/recovery/start", {"backup_id": seal_id_1})
     check("恢复实例启动", st == 201 and rec.get("recovery", {}).get("running"),
           json.dumps(rec, ensure_ascii=False))
+    prep = rec.get("recovery", {}).get("prepare") or {}
+    check("恢复准备返回字节统计（实际复制/共享）",
+          isinstance(prep.get("copied_data_bytes"), int)
+          and isinstance(prep.get("total_data_bytes"), int)
+          and isinstance(prep.get("files"), list),
+          json.dumps(prep, ensure_ascii=False)[:400])
+    check("恢复准备动作合法且复制字节不超过数据总量",
+          prep.get("mode") in ("hardlink-share", "mixed", "full-copy")
+          and 0 <= prep.get("copied_data_bytes", -1) <= prep.get("total_data_bytes", 0)
+          and all(f.get("action") in ("linked", "copied") for f in prep.get("files", [])),
+          json.dumps({k: prep.get(k) for k in ("mode", "same_volume", "total_data_bytes",
+                                               "copied_data_bytes", "shared_data_bytes",
+                                               "linked_count", "copied_count")}, ensure_ascii=False))
     time.sleep(1.0)
     st, recs = call("GET", "/api/recovery/records")
     restored = recs.get("records", [])

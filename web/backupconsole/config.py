@@ -39,6 +39,13 @@ RECOVERY_PORT = _int("RECOVERY_PORT", 6390)
 # 一次性校验实例绑定回环地址即可（仅本容器内 Flask 访问）
 INSTANCE_BIND = os.environ.get("INSTANCE_BIND", "127.0.0.1")
 
+# “启动独立 Redis 恢复”准备工作区时，是否允许在同一卷上用硬链接复用恢复点的
+# 基础 RDB（*.base.rdb），避免完整复制一份大 RDB 多占工作盘。硬链接失败或
+# 跨卷时会自动回退完整复制；设为 0/false 则始终完整复制（旧行为）。
+RECOVERY_SHARE_BASE_RDB = os.environ.get(
+    "RECOVERY_SHARE_BASE_RDB", "1"
+).strip().lower() not in ("0", "false", "no", "off", "")
+
 # 封存捕获阶段碰撞重试次数（含首次）
 SEAL_MAX_ATTEMPTS = _int("SEAL_MAX_ATTEMPTS", 3)
 REWRITE_WAIT_TIMEOUT = _int("REWRITE_WAIT_TIMEOUT", 180)
