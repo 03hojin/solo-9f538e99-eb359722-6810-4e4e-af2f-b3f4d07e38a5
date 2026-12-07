@@ -1,0 +1,106 @@
+### date: 2026-12-06T12:57:55+00:00
+
+===== backups tree (dirs/files) =====
+backups
+backups/.gitkeep
+backups/20261206-125558-242ddd
+backups/20261206-125558-242ddd/aof
+backups/20261206-125558-242ddd/aof/appendonly.aof.3.base.rdb
+backups/20261206-125558-242ddd/aof/appendonly.aof.3.incr.aof
+backups/20261206-125558-242ddd/aof/appendonly.aof.manifest
+backups/20261206-125558-242ddd/backup.json
+backups/20261206-125558-242ddd/capture
+backups/20261206-125558-242ddd/capture/appendonly.aof.2.base.rdb
+backups/20261206-125558-242ddd/capture/appendonly.aof.2.incr.aof
+backups/20261206-125558-242ddd/capture/appendonly.aof.manifest
+backups/20261206-125558-242ddd/logs
+backups/20261206-125558-242ddd/logs/seal.log
+backups/20261206-125558-242ddd/logs/stage-redis.1.log
+backups/20261206-125558-242ddd/logs/verify-20261206-125558-242ddd.log
+backups/20261206-125558-242ddd/logs/verify-manual-20261206-125558-242ddd.log
+backups/20261206-125603-52a59b
+backups/20261206-125603-52a59b/aof
+backups/20261206-125603-52a59b/aof/appendonly.aof.3.base.rdb
+backups/20261206-125603-52a59b/aof/appendonly.aof.3.incr.aof
+backups/20261206-125603-52a59b/aof/appendonly.aof.manifest
+backups/20261206-125603-52a59b/backup.json
+backups/20261206-125603-52a59b/capture
+backups/20261206-125603-52a59b/capture/appendonly.aof.2.base.rdb
+backups/20261206-125603-52a59b/capture/appendonly.aof.2.incr.aof
+backups/20261206-125603-52a59b/capture/appendonly.aof.manifest
+backups/20261206-125603-52a59b/logs
+backups/20261206-125603-52a59b/logs/seal.log
+backups/20261206-125603-52a59b/logs/stage-redis.3.log
+backups/20261206-125603-52a59b/logs/verify-20261206-125603-52a59b.log
+backups/20261206-125611-4d68c7
+backups/20261206-125611-4d68c7/backup.json
+backups/20261206-125611-4d68c7/logs
+backups/20261206-125611-4d68c7/logs/seal.log
+backups/current
+backups/current-pointer.json
+backups/runtime
+backups/runtime/recovery
+backups/runtime/recovery-redis.log
+backups/runtime/recovery/appendonlydir
+backups/work
+
+===== current symlink =====
+lrwxrwxrwx 1 node node 22 Dec  6 12:56 backups/current -> 20261206-125603-52a59b
+20261206-125603-52a59b
+
+===== current-pointer.json =====
+{
+  "backup_id": "20261206-125603-52a59b",
+  "updated_at": "2026-12-06T12:56:10.194+00:00"
+}
+===== recovery points (backup.json status/cutoff) =====
+20261206-125558-242ddd verified cutoff= 5 attempts= 1 retry= 0 files= ['appendonly.aof.3.base.rdb', 'appendonly.aof.3.incr.aof']
+20261206-125603-52a59b verified cutoff= 10 attempts= 3 retry= 2 files= ['appendonly.aof.3.base.rdb', 'appendonly.aof.3.incr.aof']
+20261206-125611-4d68c7 failed cutoff= 11 attempts= None retry= None files= []
+
+===== current point AOF manifest =====
+file appendonly.aof.3.base.rdb seq 3 type b
+file appendonly.aof.3.incr.aof seq 3 type i
+
+===== current point aof file sizes + sha256 =====
+backup_id: 20261206-125603-52a59b cutoff: 10
+appendonly.aof.3.base.rdb                  size=    1358  sha256=c148f99f87235327b12edf0e... match=True
+appendonly.aof.3.incr.aof                  size=       0  sha256=e3b0c44298fc1c149afbf4c8... match=True
+manifest_sha256: 9a596cbb0c021e84473fbe2a manifest file: appendonly.aof.manifest
+
+===== failed point backup.json (head) =====
+failed dir: 
+
+===== live Redis MP-AOF dir at 6380 =====
+total 20
+drwxr-xr-x 2 node node 4096 Dec  6 12:55 .
+drwxr-xr-x 3 node node 4096 Dec  6 12:55 ..
+-rw-r--r-- 1 node node  713 Dec  6 12:55 appendonly.aof.2.base.rdb
+-rw-r--r-- 1 node node 1298 Dec  6 12:56 appendonly.aof.2.incr.aof
+-rw-r--r-- 1 node node   88 Dec  6 12:55 appendonly.aof.manifest
+--- live manifest ---
+file appendonly.aof.2.base.rdb seq 2 type b
+file appendonly.aof.2.incr.aof seq 2 type i
+===== failed point backup.json =====
+backup_id: 20261206-125611-4d68c7 status: failed cutoff: 11
+error: SealError: 捕获阶段重试 3 次后仍失败，本次封存终止且不替换当前恢复点：故障注入：重写切换瞬间清单与数据文件代次不一致
+events:
+  [info ] sample   取样完成：以最新已确认序号 N=11 为截点；N 之后的写入不进入本恢复点
+  [info ] capture  第 1/3 次复制线上 AOF 清单与数据文件 （/workspace/data/local-live/appendonlydir）
+  [warn ] retry    第 1 次捕获未通过：CollisionError: 故障注入：重写切换瞬间清单与数据文件代次不一致；判定可能撞上后台重写切换，0.3s 后重试
+  [info ] capture  第 2/3 次复制线上 AOF 清单与数据文件 （/workspace/data/local-live/appendonlydir）
+  [warn ] retry    第 2 次捕获未通过：CollisionError: 故障注入：重写切换瞬间清单与数据文件代次不一致；判定可能撞上后台重写切换，0.6s 后重试
+  [info ] capture  第 3/3 次复制线上 AOF 清单与数据文件 （/workspace/data/local-live/appendonlydir）
+  [error] retry    第 3 次捕获仍失败：CollisionError: 故障注入：重写切换瞬间清单与数据文件代次不一致；重试耗尽
+  [error] failed   SealError: 捕获阶段重试 3 次后仍失败，本次封存终止且不替换当前恢复点：故障注入：重写切换瞬间清单与数据文件代次不一致
+
+===== failed point seal.log =====
+{"ts": "2026-12-06T12:56:11.272+00:00", "phase": "sample", "level": "info", "message": "取样完成：以最新已确认序号 N=11 为截点；N 之后的写入不进入本恢复点"}
+{"ts": "2026-12-06T12:56:11.273+00:00", "phase": "capture", "level": "info", "message": "第 1/3 次复制线上 AOF 清单与数据文件 （/workspace/data/local-live/appendonlydir）", "attempt": 1}
+{"ts": "2026-12-06T12:56:12.773+00:00", "phase": "retry", "level": "warn", "message": "第 1 次捕获未通过：CollisionError: 故障注入：重写切换瞬间清单与数据文件代次不一致；判定可能撞上后台重写切换，0.3s 后重试", "attempt": 1}
+{"ts": "2026-12-06T12:56:13.074+00:00", "phase": "capture", "level": "info", "message": "第 2/3 次复制线上 AOF 清单与数据文件 （/workspace/data/local-live/appendonlydir）", "attempt": 2}
+{"ts": "2026-12-06T12:56:14.574+00:00", "phase": "retry", "level": "warn", "message": "第 2 次捕获未通过：CollisionError: 故障注入：重写切换瞬间清单与数据文件代次不一致；判定可能撞上后台重写切换，0.6s 后重试", "attempt": 2}
+{"ts": "2026-12-06T12:56:15.175+00:00", "phase": "capture", "level": "info", "message": "第 3/3 次复制线上 AOF 清单与数据文件 （/workspace/data/local-live/appendonlydir）", "attempt": 3}
+{"ts": "2026-12-06T12:56:16.675+00:00", "phase": "retry", "level": "error", "message": "第 3 次捕获仍失败：CollisionError: 故障注入：重写切换瞬间清单与数据文件代次不一致；重试耗尽", "attempt": 3}
+{"ts": "2026-12-06T12:56:16.676+00:00", "phase": "failed", "level": "error", "message": "SealError: 捕获阶段重试 3 次后仍失败，本次封存终止且不替换当前恢复点：故障注入：重写切换瞬间清单与数据文件代次不一致", "attempt": 3}
+{"ts": "2026-12-06T12:56:16.714+00:00", "phase": "failed", "level": "warn", "message": "未切换 current —— 上一个可用恢复点保持不变，仍可独立恢复", "attempt": 3}

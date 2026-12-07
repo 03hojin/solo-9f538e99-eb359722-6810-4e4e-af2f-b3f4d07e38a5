@@ -1,0 +1,6 @@
+# 本地 / 虚拟环境开发与自测使用的依赖版本。
+# Docker 镜像内使用 Debian bookworm 自带的 python3-flask / python3-redis / gunicorn，
+# 业务代码只使用跨版本稳定 API（兼容 Flask 2.2+ 与 redis-py 4.3+）。
+Flask==3.0.3
+redis==5.0.8
+gunicorn==22.0.0

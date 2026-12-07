@@ -1,0 +1,41 @@
+== Redis AOF 备份台自测  BASE=http://127.0.0.1:8000  time=2026-12-06 12:48:55 ==
+[PASS] 后端 /api/health 可达 -- {"fault_inject_enabled": true, "ok": true, "service": "redis7-aof-backup-console", "time": "2026-12-06T12:48:55.999+00:00", "version": "1.0.0"}
+[PASS] 静态资源 /
+[PASS] 静态资源 /static/app.js
+[PASS] 静态资源 /static/style.css
+[PASS] 追加 5 条带序号记录且序号递增 -- seqs=[1, 2, 3, 4, 5]
+[PASS] 写入回执含等候时间 -- wait_ms=[1.07, 1.0, 0.65, 0.65, 0.65]
+[PASS] 触发线上 BGREWRITEAOF -- {"rewrite": {"reason": "triggered", "started": true}, "time": "2026-12-06T12:48:56.040+00:00"}
+[PASS] 封存任务已启动 -- {"seal_id": "20261206-124856-a36ecb", "time": "2026-12-06T12:48:56.042+00:00"}
+[PASS] 封存取样截点等于取样前最新已确认序号 N0 -- sampled cutoff=5 vs n0=5
+[PASS] 封存期间仍接受写入（4 条全部回执） -- cutoff=5, concurrent seqs=[6, 7, 8, 9]
+[PASS] 并发写入等候时间有记录且未被封存阻塞 -- max_wait_ms=1.32
+[PASS] 封存 #1 最终成功 -- status=succeeded
+[PASS] 封存记录的截点就是取样截点 N0 -- job.cutoff=5 vs n0=5
+[PASS] 事件流覆盖 取样/捕获/对齐/重写/校验/提升 -- phases=['sample', 'capture', 'capture', 'stage', 'align', 'rewrite', 'rewrite', 'artifact', 'verify', 'promote', 'done']
+[FAIL] 事件流记录了剔除 4 条越界并发写入 -- 未找到对齐事件或条数不符
+[PASS] 封存 #1 成功完成
+[PASS] 恢复点列表包含 #1 且 current 指向 #1 -- current=20261206-124856-a36ecb, ids=['20261206-124856-a36ecb']
+[PASS] 备份包含 AOF 清单 appendonly.aof.manifest -- files=['appendonly.aof.manifest', 'appendonly.aof.2.base.rdb', 'appendonly.aof.3.incr.aof']
+[PASS] 备份包含 Redis 7 数据文件（base.rdb / incr.aof） -- files=['appendonly.aof.manifest', 'appendonly.aof.2.base.rdb', 'appendonly.aof.3.incr.aof']
+[PASS] 备份独立校验通过（恰好 1..N0） -- {"ok": true, "cutoff": 5, "record_count": 5, "counter": 5, "problems": [], "redis_version": "7.0.15"}
+[PASS] 恢复实例启动 -- {"recovery": {"backup_id": "20261206-124856-a36ecb", "bind": "0.0.0.0", "counter_seq": 5, "cutoff_seq": 5, "port": 6390, "record_count": 5, "redis_version": "7.0.15", "running": true, "started_at": "2026-12-06T12:48:58.523+00:00"}}
+[PASS] 恢复 Redis 恰好读回截至截点的记录 1..N0 -- count=5 max=5
+[PASS] 恢复记录内容与写入回执一致 -- restored=['封存前样例 #1', '封存前样例 #2', '封存前样例 #3', '封存前样例 #4', '封存前样例 #5'] expected=['封存前样例 #1', '封存前样例 #2', '封存前样例 #3', '封存前样例 #4', '封存前样例 #5']
+[PASS] 恢复状态显示截点与条数 -- {"recovery": {"backup_id": "20261206-124856-a36ecb", "bind": "0.0.0.0", "counter_seq": 5, "cutoff_seq": 5, "port": 6390, "record_count": 5, "redis_version": "7.0.15", "running": true, "started_at": "2026-12-06T12:48:58.523+00:00"}}
+[PASS] 封存 #2 启动（故障注入重试演练） -- {"seal_id": "20261206-124859-468dc9", "time": "2026-12-06T12:48:59.546+00:00"}
+[PASS] 封存 #2 经重试后成功
+[PASS] 事件流出现碰撞重试记录 -- attempt=3
+[PASS] current 已替换为 #2 -- current=20261206-124859-468dc9
+[PASS] 封存 #3 启动（终败演练） -- {"seal_id": "20261206-124902-0f053d", "time": "2026-12-06T12:49:02.325+00:00"}
+[PASS] 封存 #3 重试耗尽后失败 -- SealError: 捕获阶段重试 3 次后仍失败，本次封存终止且不替换当前恢复点：故障注入：重写切换瞬间清单与数据文件代次不一致
+[PASS] 失败事件明确保留原恢复点 -- 未找到保留旧点事件
+[PASS] 失败后 current 仍指向 #2（原可用恢复点未被替换） -- current=20261206-124859-468dc9
+[PASS] /api/status 中 current 仍为 #2
+[PASS] 原恢复点 #2 仍可启动独立 Redis -- {"recovery": {"backup_id": "20261206-124859-468dc9", "bind": "0.0.0.0", "counter_seq": 10, "cutoff_seq": 10, "port": 6390, "record_count": 10, "redis_version": "7.0.15", "running": true, "started_at": "2026-12-06T12:49:04.543+00:00"}}
+[PASS] 原恢复点 #2 读回恰好 1..N1 -- count=10 n1=10
+
+== 自测汇总 ==
+通过 34 / 35，失败 1
+失败项：
+  - 事件流记录了剔除 4 条越界并发写入 :: 未找到对齐事件或条数不符

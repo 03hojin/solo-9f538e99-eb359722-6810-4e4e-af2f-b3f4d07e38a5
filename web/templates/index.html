@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Redis 7 AOF 备份恢复台</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-logo">R7</span>
+      <div>
+        <h1>Redis 7 AOF 后台重写 · 恢复点备份台</h1>
+        <p>带序号样例记录 · 后台重写 · 截点封存 · 独立 Redis 读回校验 · 原子替换恢复点</p>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span id="healthDot" class="dot dot-unknown" title="后端健康状态"></span>
+      <span id="healthText" class="health-text">连接中…</span>
+      <span class="badge badge-ghost" id="versionBadge">Flask + Redis 7</span>
+    </div>
+  </div>
+</header>
+
+<main class="container">
+
+  <!-- 总览状态卡 -->
+  <section class="stat-grid">
+    <div class="card stat-card">
+      <div class="card-head"><h2>线上 Redis</h2><span id="redisDot" class="dot dot-unknown"></span></div>
+      <div id="redisStatus" class="stat-body">
+        <div class="muted">加载中…</div>
+      </div>
+    </div>
+
+    <div class="card stat-card">
+      <div class="card-head"><h2>当前可用恢复点</h2><span class="tag tag-current" id="currentTag">current</span></div>
+      <div id="currentBackup" class="stat-body">
+        <div class="muted">尚无已验证恢复点</div>
+      </div>
+    </div>
+
+    <div class="card stat-card">
+      <div class="card-head"><h2>封存任务</h2><span id="sealPhaseTag" class="tag tag-idle">空闲</span></div>
+      <div id="sealMini" class="stat-body">
+        <div class="muted">没有运行中的封存任务</div>
+      </div>
+    </div>
+  </section>
+
+  <div class="main-grid">
+    <!-- 左列：写入 -->
+    <div class="col">
+      <section class="card">
+        <div class="card-head">
+          <h2>① 追加带序号样例记录</h2>
+          <span class="tag tag-blue" id="writeModeTag">封存期间仍可写入</span>
+        </div>
+        <form id="appendForm" class="append-form">
+          <input id="messageInput" type="text" maxlength="2000"
+                 placeholder="输入样例内容（留空自动生成，序号由 Redis 原子 INCR 分配）" autocomplete="off">
+          <button type="submit" class="btn btn-primary" id="appendBtn">追加记录</button>
+        </form>
+        <div class="hint">每条记录通过 Lua 脚本原子完成 <code>INCR sample:seq</code> 与 <code>SET sample:rec:&lt;n&gt;</code>，
+          序号即“已确认序号”；回执含服务端等候时间。</div>
+        <div class="table-wrap">
+          <table class="data-table" id="receiptsTable">
+            <thead>
+              <tr><th style="width:64px">序号</th><th>内容</th><th style="width:170px">写入时间</th><th style="width:110px">等候</th></tr>
+            </thead>
+            <tbody id="receiptsBody">
+              <tr><td colspan="4" class="muted center">暂无记录</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-head"><h2>写入回执（最近）</h2><button class="btn btn-ghost btn-sm" id="refreshReceiptsBtn" type="button">刷新</button></div>
+        <div id="lastReceipt" class="receipt-last muted">追加一条记录后，这里显示最新写入回执。</div>
+      </section>
+    </div>
+
+    <!-- 右列：重写 + 封存 -->
+    <div class="col">
+      <section class="card">
+        <div class="card-head"><h2>② 触发后台 AOF 重写</h2></div>
+        <div class="rewrite-row">
+          <button class="btn btn-warn" id="rewriteBtn" type="button">触发 BGREWRITEAOF</button>
+          <button class="btn btn-accent" id="drillBtn" type="button">一键演练：重写期间封存</button>
+        </div>
+        <div id="rewriteStatus" class="rewrite-status muted">尚未触发重写（自动重写已在 redis.conf 中关闭）。</div>
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <h2>③ 封存恢复点（截点 = 取样时最新已确认序号）</h2>
+          <button class="btn btn-primary" id="sealBtn" type="button">封存并校验</button>
+        </div>
+        <div class="pipeline-hint">
+          取样截点 → 复制 AOF 清单+数据文件（碰撞自动重试）→ 独立 Redis 加载 →
+          剔除截点后并发写入 → 隔离实例重写固化 → 全新独立 Redis 恰好读回 1..N 且比对回执 →
+          原子替换 current；<b>最终失败保留原恢复点</b>。
+        </div>
+        <div id="sealProgress" class="progress hidden"><div class="progress-bar" id="sealProgressBar"></div></div>
+        <div id="sealLog" class="event-log">
+          <div class="muted event-empty">点击“封存并校验”开始；事件流会实时显示每次捕获、重试与校验结果。</div>
+        </div>
+      </section>
+
+      <section class="card card-danger">
+        <div class="card-head"><h2>故障注入演练（验证重试与保留旧点）</h2>
+          <span class="tag tag-danger" id="faultStateTag">注入：0</span>
+        </div>
+        <div class="fault-row">
+          <label>强制后续捕获失败次数
+            <input id="faultTimes" type="number" min="0" max="99" value="2" style="width:90px">
+          </label>
+          <button class="btn btn-ghost btn-sm" id="faultSetBtn" type="button">设置注入</button>
+          <button class="btn btn-warn btn-sm" id="faultRetryDrillBtn" type="button">演练：碰撞后重试成功</button>
+          <button class="btn btn-danger btn-sm" id="faultFailDrillBtn" type="button">演练：重试耗尽·保留旧点</button>
+          <button class="btn btn-ghost btn-sm" id="faultResetBtn" type="button">清除注入</button>
+        </div>
+        <div class="hint">“重试成功”注入 2 次失败（共 3 次尝试）；“终败”注入 10 次使 3 次尝试全部失败，
+          随后检查 current 仍指向上一个可用恢复点。</div>
+      </section>
+    </div>
+  </div>
+
+  <!-- 恢复演练 -->
+  <section class="card">
+    <div class="card-head">
+      <h2>④ 用备份启动独立 Redis 恢复</h2>
+      <div class="recovery-controls">
+        <select id="backupSelect" class="select"></select>
+        <button class="btn btn-primary" id="recoveryStartBtn" type="button">启动独立 Redis 恢复</button>
+        <button class="btn btn-ghost" id="recoveryStopBtn" type="button">停止恢复实例</button>
+      </div>
+    </div>
+    <div id="recoveryStatus" class="recovery-status muted">恢复实例未运行。恢复实例监听容器内 0.0.0.0:6390（Compose 已发布到宿主 6390）。</div>
+    <div class="table-wrap">
+      <table class="data-table" id="recoveryTable">
+        <thead>
+          <tr><th style="width:70px">序号</th><th>记录内容</th><th style="width:200px">写入时间</th></tr>
+        </thead>
+        <tbody id="recoveryBody">
+          <tr><td colspan="3" class="muted center">启动恢复实例后，这里恰好显示截点内的记录。</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 恢复点清单 -->
+  <section class="card">
+    <div class="card-head"><h2>恢复点清单（backups/）</h2>
+      <button class="btn btn-ghost btn-sm" id="refreshBackupsBtn" type="button">刷新清单</button>
+    </div>
+    <div class="table-wrap">
+      <table class="data-table" id="backupsTable">
+        <thead>
+          <tr>
+            <th>恢复点 ID</th><th style="width:90px">截点 N</th><th style="width:180px">封存时间</th>
+            <th>AOF 文件</th><th style="width:90px">重试</th><th style="width:150px">操作</th>
+          </tr>
+        </thead>
+        <tbody id="backupsBody">
+          <tr><td colspan="6" class="muted center">加载中…</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <pre id="verifyReport" class="verify-report hidden"></pre>
+  </section>
+
+  <footer class="footer">
+    <span>Redis 7 MP-AOF（appendonly.aof.manifest + *.base.rdb + *.incr.aof）</span>
+    <span>·</span>
+    <span>docker compose up -d --build → http://localhost:8000</span>
+    <span>·</span>
+    <span>自测脚本：scripts/selftest.py</span>
+  </footer>
+</main>
+
+<div id="toastHost" class="toast-host"></div>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

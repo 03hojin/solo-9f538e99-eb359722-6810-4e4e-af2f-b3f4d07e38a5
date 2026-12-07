@@ -1,0 +1,87 @@
+# Redis 7 AOF 后台重写 / 恢复点备份台
+# 启动：docker compose up -d --build
+# 页面：http://localhost:8000   （独立恢复 Redis：宿主 localhost:6390）
+# 线上 Redis 仅供巡检：localhost:6379
+name: redis-aof-backup-console
+
+services:
+  redis:
+    image: redis:7
+    container_name: rab-redis
+    restart: unless-stopped
+    # 使用自带配置：开启 Redis 7 多部分 AOF（manifest + base.rdb + incr.aof），
+    # 关闭自动重写与 RDB 快照，重写只由备份页/封存流程显式触发。
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    volumes:
+      - ./redis/redis.conf:/usr/local/etc/redis/redis.conf:ro
+      - redis-data:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-h", "127.0.0.1", "-p", "6379", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    networks:
+      - console-net
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    image: redis-aof-backup-console-web:latest
+    container_name: rab-web
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      TZ: Asia/Shanghai
+      # 线上 Redis（Compose 服务）
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_DB: "0"
+      # 线上 Redis 的多部分 AOF 目录：把 redis 服务的数据卷只读挂进来，
+      # 封存时直接复制配套的 AOF 清单与数据文件。
+      LIVE_AOF_DIR: /live-data/appendonlydir
+      # 备份恢复点与 Flask 回执台账
+      BACKUP_DIR: /backups
+      DATA_DIR: /app/data
+      # web 镜像基于 redis:7，容器内 redis-server 与 redis 服务同版本，
+      # 用于启动独立的校验/恢复 Redis 实例。
+      REDIS_SERVER_BIN: redis-server
+      RECOVERY_PORT: "6390"
+      SEAL_MAX_ATTEMPTS: "3"
+      REWRITE_WAIT_TIMEOUT: "180"
+      INSTANCE_START_TIMEOUT: "25"
+      # 自测时序辅助：保持 0；本地跑 scripts/selftest.py 需要确定性覆盖
+      # “封存期间并发写入被截点对齐剔除”时，可在启动 web 时设 SEAL_CAPTURE_DELAY_MS=1500
+      SEAL_CAPTURE_DELAY_MS: "0"
+      # 故障注入演练开关（页面“演练”卡片使用）
+      ENABLE_FAULT_INJECT: "1"
+    ports:
+      - "8000:8000"
+      # 用当前恢复点启动的独立恢复 Redis（固定端口，便于 redis-cli 直连核对）
+      - "6390:6390"
+    volumes:
+      - ./backups:/backups
+      - ./data:/app/data
+      # 与 redis 服务共享同一个数据卷，但只读访问线上 AOF 目录
+      - redis-data:/live-data:ro
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=5); assert r.status == 200"]
+      interval: 5s
+      timeout: 8s
+      retries: 24
+      start_period: 25s
+    networks:
+      - console-net
+
+volumes:
+  redis-data:
+    name: rab-redis-data
+
+networks:
+  console-net:
+    name: rab-console-net
+    driver: bridge

@@ -1,0 +1,168 @@
+{
+  "backup_id": "20261206-125603-52a59b",
+  "kind": "redis7-multipart-aof-recovery-point",
+  "status": "verified",
+  "cutoff_seq": 10,
+  "created_at": "2026-12-06T12:56:03.678+00:00",
+  "finished_at": "2026-12-06T12:56:10.193+00:00",
+  "redis_version": "7.0.15",
+  "attempts": 3,
+  "retry_count": 2,
+  "manifest": "appendonly.aof.manifest",
+  "manifest_sha256": "9a596cbb0c021e84473fbe2a88ba3250ae9d2524bf60291069e18aebc8b094ab",
+  "files": [
+    {
+      "name": "appendonly.aof.3.base.rdb",
+      "seq": 3,
+      "type": "b",
+      "size": 1358,
+      "sha256": "c148f99f87235327b12edf0ea63bfc384ec3b4966f0cdd02eaabcf515ff5bf31"
+    },
+    {
+      "name": "appendonly.aof.3.incr.aof",
+      "seq": 3,
+      "type": "i",
+      "size": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "file_names": [
+    "appendonly.aof.manifest",
+    "appendonly.aof.3.base.rdb",
+    "appendonly.aof.3.incr.aof"
+  ],
+  "capture": {
+    "directory": "capture",
+    "manifest": "appendonly.aof.manifest",
+    "files": [
+      {
+        "name": "appendonly.aof.2.base.rdb",
+        "seq": 2,
+        "type": "b",
+        "size": 713,
+        "sha256": "f8871bfb86821d5326d07c7ecf734040c97222ae450f3b497b997c8aed082ccf"
+      },
+      {
+        "name": "appendonly.aof.2.incr.aof",
+        "seq": 2,
+        "type": "i",
+        "size": 1088,
+        "sha256": "f812ca59ef8120bfc9cd7d300bf7e5890cec0b0a3a56164cb33b6c8cbb24b665"
+      }
+    ],
+    "raw_count": 10,
+    "raw_max_seq": 10
+  },
+  "verification": {
+    "ok": true,
+    "record_count": 10,
+    "exact_prefix": true,
+    "payload_match": true,
+    "counter": 10,
+    "redis_version": "7.0.15"
+  },
+  "events": [
+    {
+      "ts": "2026-12-06T12:56:03.682+00:00",
+      "phase": "sample",
+      "level": "info",
+      "message": "取样完成：以最新已确认序号 N=10 为截点；N 之后的写入不进入本恢复点"
+    },
+    {
+      "ts": "2026-12-06T12:56:03.683+00:00",
+      "phase": "capture",
+      "level": "info",
+      "message": "第 1/3 次复制线上 AOF 清单与数据文件 （/workspace/data/local-live/appendonlydir）",
+      "attempt": 1
+    },
+    {
+      "ts": "2026-12-06T12:56:05.183+00:00",
+      "phase": "retry",
+      "level": "warn",
+      "message": "第 1 次捕获未通过：CollisionError: 故障注入：重写切换瞬间清单与数据文件代次不一致；判定可能撞上后台重写切换，0.3s 后重试",
+      "attempt": 1
+    },
+    {
+      "ts": "2026-12-06T12:56:05.483+00:00",
+      "phase": "capture",
+      "level": "info",
+      "message": "第 2/3 次复制线上 AOF 清单与数据文件 （/workspace/data/local-live/appendonlydir）",
+      "attempt": 2
+    },
+    {
+      "ts": "2026-12-06T12:56:06.984+00:00",
+      "phase": "retry",
+      "level": "warn",
+      "message": "第 2 次捕获未通过：CollisionError: 故障注入：重写切换瞬间清单与数据文件代次不一致；判定可能撞上后台重写切换，0.6s 后重试",
+      "attempt": 2
+    },
+    {
+      "ts": "2026-12-06T12:56:07.584+00:00",
+      "phase": "capture",
+      "level": "info",
+      "message": "第 3/3 次复制线上 AOF 清单与数据文件 （/workspace/data/local-live/appendonlydir）",
+      "attempt": 3
+    },
+    {
+      "ts": "2026-12-06T12:56:09.086+00:00",
+      "phase": "capture",
+      "level": "info",
+      "message": "复制并自检通过：appendonly.aof.manifest + 2 个数据文件",
+      "attempt": 3,
+      "files": [
+        "appendonly.aof.manifest",
+        "appendonly.aof.2.base.rdb",
+        "appendonly.aof.2.incr.aof"
+      ],
+      "total_bytes": 1801
+    },
+    {
+      "ts": "2026-12-06T12:56:09.342+00:00",
+      "phase": "stage",
+      "level": "ok",
+      "message": "原始捕获在独立 Redis（127.0.0.1:41001）加载成功：样例记录 10 条，最大序号 10",
+      "attempt": 3
+    },
+    {
+      "ts": "2026-12-06T12:56:09.343+00:00",
+      "phase": "align",
+      "level": "info",
+      "message": "隔离实例数据恰好止于截点 N=10，无需剔除越界记录",
+      "attempt": 3
+    },
+    {
+      "ts": "2026-12-06T12:56:09.343+00:00",
+      "phase": "rewrite",
+      "level": "info",
+      "message": "在隔离实例触发 BGREWRITEAOF，将截点状态固化为 AOF 清单 + base 数据 + incr 增量",
+      "attempt": 3
+    },
+    {
+      "ts": "2026-12-06T12:56:09.908+00:00",
+      "phase": "rewrite",
+      "level": "ok",
+      "message": "隔离实例后台重写完成（aof_last_bgrewrite_status=ok），清单已切换",
+      "attempt": 3
+    },
+    {
+      "ts": "2026-12-06T12:56:09.922+00:00",
+      "phase": "artifact",
+      "level": "info",
+      "message": "恢复点 AOF 成品已归档（配套清单与数据文件齐全）",
+      "attempt": 3,
+      "files": [
+        "appendonly.aof.manifest",
+        "appendonly.aof.3.base.rdb",
+        "appendonly.aof.3.incr.aof"
+      ],
+      "total_bytes": 1358
+    },
+    {
+      "ts": "2026-12-06T12:56:10.192+00:00",
+      "phase": "verify",
+      "level": "ok",
+      "message": "全新独立 Redis（端口 53029）读回恰好 10 条记录 （序号 1..10），与写入回执台账逐字节一致；Redis 7.0.15",
+      "attempt": 3
+    }
+  ]
+}
